@@ -48,6 +48,14 @@ type OpenKodoUsage = {
 const bearerOf = (credential: QuotaProviderCredential): string =>
   credential.type === 'api' ? credential.key : credential.access;
 
+const discardBody = async (response: Response): Promise<void> => {
+  try {
+    await response.body?.cancel();
+  } catch {
+    // The socket is already gone; nothing left to release.
+  }
+};
+
 const failure = (error: string): QuotaProviderUsageData => ({
   ok: false,
   configured: true,
@@ -128,9 +136,11 @@ const readUsage = async (credential: QuotaProviderCredential | undefined): Promi
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
       if (attempt.status === 401 || attempt.status === 403) {
+        await discardBody(attempt);
         return failure('OpenKodo refused the key. Create a new one in Console → API keys and save it for the openkodo provider in Settings → Providers.');
       }
       if (!attempt.ok) {
+        await discardBody(attempt);
         lastError = `OpenKodo answered ${attempt.status}.`;
         continue;
       }
