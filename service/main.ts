@@ -206,7 +206,12 @@ const readUsage = async (credential: QuotaProviderCredential | undefined): Promi
   };
 };
 
-const send = (res: http.ServerResponse, status: number, body: QuotaProviderResult | { ok: true } | { error: string }): void => {
+const errorResult = (status: number, message: string): QuotaProviderResult => ({
+  ok: false,
+  error: { message, status },
+});
+
+const send = (res: http.ServerResponse, status: number, body: QuotaProviderResult | { ok: true }): void => {
   res.writeHead(status, { 'Content-Type': 'application/json' });
   res.end(JSON.stringify(body));
 };
@@ -220,7 +225,7 @@ const readBody = (req: http.IncomingMessage): Promise<string> => new Promise((re
 
 const server = http.createServer((req, res) => {
   if (req.headers.authorization !== `Bearer ${serviceToken}`) {
-    send(res, 401, { error: 'unauthorized' });
+    send(res, 401, errorResult(401, 'unauthorized'));
     return;
   }
   const url = new URL(req.url ?? '/', 'http://127.0.0.1');
@@ -229,18 +234,18 @@ const server = http.createServer((req, res) => {
     return;
   }
   if (url.pathname !== QUOTA_PROVIDER_PATH || req.method !== 'POST') {
-    send(res, 404, { error: 'not-found' });
+    send(res, 404, errorResult(404, 'not-found'));
     return;
   }
   readBody(req).then(async (body) => {
     const request = readQuotaProviderRequest(body);
     if (!request || request.method !== 'usage.read') {
-      send(res, 400, { error: 'not a usage call this service understands' });
+      send(res, 400, errorResult(400, 'not a usage call this service understands'));
       return;
     }
     const data = await readUsage(request.input.credentials[PROVIDER]);
     send(res, 200, { ok: true, data });
-  }).catch(() => send(res, 500, { error: 'could not read the request' }));
+  }).catch(() => send(res, 500, errorResult(500, 'could not read the request')));
 });
 
 server.listen(port, '127.0.0.1');
