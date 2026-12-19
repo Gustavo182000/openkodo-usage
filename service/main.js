@@ -215,6 +215,11 @@ var THIRTY_DAYS = 30 * 24 * 3600;
 var REQUEST_TIMEOUT_MS = 12000;
 var USAGE_TIMEOUT_BUDGET_MS = 18000;
 var bearerOf = (credential) => credential.type === "api" ? credential.key : credential.access;
+var discardBody = async (response) => {
+  try {
+    await response.body?.cancel();
+  } catch {}
+};
 var failure = (error) => ({
   ok: false,
   configured: true,
@@ -295,9 +300,11 @@ var readUsage = async (credential) => {
         signal: AbortSignal.timeout(Math.min(REQUEST_TIMEOUT_MS, remaining))
       });
       if (attempt.status === 401 || attempt.status === 403) {
+        await discardBody(attempt);
         return failure("OpenKodo refused the key. Create a new one in Console → API keys and save it for the openkodo provider in Settings → Providers.");
       }
       if (!attempt.ok) {
+        await discardBody(attempt);
         lastError = `OpenKodo answered ${attempt.status}.`;
         continue;
       }
