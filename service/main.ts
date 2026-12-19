@@ -28,6 +28,14 @@ const ONE_WEEK = 7 * 24 * 3_600;
 const THIRTY_DAYS = 30 * 24 * 3_600;
 const REQUEST_TIMEOUT_MS = 12_000;
 const USAGE_TIMEOUT_BUDGET_MS = 18_000;
+const MAX_REQUEST_BODY_BYTES = 64 * 1024;
+
+class RequestBodyTooLargeError extends Error {
+  constructor() {
+    super('request body too large');
+    this.name = 'RequestBodyTooLargeError';
+  }
+}
 
 type OpenKodoUsage = {
   plan?: unknown;
@@ -229,10 +237,29 @@ const send = (res: http.ServerResponse, status: number, body: QuotaProviderResul
 };
 
 const readBody = (req: http.IncomingMessage): Promise<string> => new Promise((resolve, reject) => {
-  let body = '';
-  req.on('data', (chunk) => { body += chunk; });
-  req.on('end', () => resolve(body));
-  req.on('error', reject);
+  const chunks: Buffer[] = [];
+  let size = 0;
+  let settled = false;
+
+  const settle = (callback: () => void): void => {
+    if (settled) return;
+    settled = true;
+    callback();
+  };
+
+  req.on('data', (chunk: Buffer) => {
+    if (settled) return;
+    size += chunk.length;
+    if (size > MAX_REQUEST_BODY_BYTES) {
+      settle(() => reject(new RequestBodyTooLargeError()));
+      req.resume();
+      return;
+    }
+    chunks.push(chunk);
+  });
+  req.on('end', () => settle(() => resolve(Buffer.concat(chunks).toString('utf8'))));
+  req.on('error', (error) => settle(() => reject(error)));
+  req.on('aborted', () => settle(() => reject(new Error('request aborted'))));
 });
 
 const server = http.createServer((req, res) => {
@@ -257,7 +284,13 @@ const server = http.createServer((req, res) => {
     }
     const data = await readUsage(request.input.credentials[PROVIDER]);
     send(res, 200, { ok: true, data });
-  }).catch(() => send(res, 500, { error: 'could not read the request' }));
+  }).catch((error) => {
+    if (error instanceof RequestBodyTooLargeError) {
+      send(res, 413, { error: 'request body too large' });
+      return;
+    }
+    send(res, 500, { error: 'could not read the request' });
+  });
 });
 
 server.listen(port, '127.0.0.1');
