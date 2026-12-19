@@ -2,6 +2,7 @@ import http from 'node:http';
 
 import {
   QUOTA_PROVIDER_ERROR_MESSAGE_MAX,
+  QUOTA_PROVIDER_LABEL_MAX,
   QUOTA_PROVIDER_PATH,
   readQuotaProviderRequest,
   type QuotaProviderCredential,
@@ -26,6 +27,7 @@ const FIVE_HOURS = 5 * 3_600;
 const ONE_WEEK = 7 * 24 * 3_600;
 const THIRTY_DAYS = 30 * 24 * 3_600;
 const REQUEST_TIMEOUT_MS = 12_000;
+const USAGE_TIMEOUT_BUDGET_MS = 18_000;
 const MAX_REQUEST_BODY_BYTES = 64 * 1024;
 
 class RequestBodyTooLargeError extends Error {
@@ -55,6 +57,14 @@ type OpenKodoUsage = {
 
 const bearerOf = (credential: QuotaProviderCredential): string =>
   credential.type === 'api' ? credential.key : credential.access;
+
+const discardBody = async (response: Response): Promise<void> => {
+  try {
+    await response.body?.cancel();
+  } catch {
+    // The socket is already gone; nothing left to release.
+  }
+};
 
 const failure = (error: string): QuotaProviderUsageData => ({
   ok: false,
@@ -128,17 +138,22 @@ const readUsage = async (credential: QuotaProviderCredential | undefined): Promi
 
   let response: Response | null = null;
   let lastError = '';
+  const deadline = Date.now() + USAGE_TIMEOUT_BUDGET_MS;
   for (const url of USAGE_URLS) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
     try {
       const attempt = await fetch(url, {
         headers: { Authorization: `Bearer ${bearer}`, Accept: 'application/json' },
         redirect: 'error',
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        signal: AbortSignal.timeout(Math.min(REQUEST_TIMEOUT_MS, remaining)),
       });
       if (attempt.status === 401 || attempt.status === 403) {
+        await discardBody(attempt);
         return failure('OpenKodo refused the key. Create a new one in Console → API keys and save it for the openkodo provider in Settings → Providers.');
       }
       if (!attempt.ok) {
+        await discardBody(attempt);
         lastError = `OpenKodo answered ${attempt.status}.`;
         continue;
       }
@@ -204,7 +219,9 @@ const readUsage = async (credential: QuotaProviderCredential | undefined): Promi
     return failure('OpenKodo usage report had no usage windows to show.');
   }
 
-  const plan = typeof usage.plan === 'string' && usage.plan.trim() ? usage.plan.trim() : null;
+  const plan = typeof usage.plan === 'string' && usage.plan.trim()
+    ? usage.plan.trim().slice(0, QUOTA_PROVIDER_LABEL_MAX)
+    : null;
 
   return {
     ok: true,
