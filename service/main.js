@@ -212,6 +212,7 @@ var FIVE_HOURS = 5 * 3600;
 var ONE_WEEK = 7 * 24 * 3600;
 var THIRTY_DAYS = 30 * 24 * 3600;
 var REQUEST_TIMEOUT_MS = 12000;
+var USAGE_TIMEOUT_BUDGET_MS = 18000;
 var bearerOf = (credential) => credential.type === "api" ? credential.key : credential.access;
 var failure = (error) => ({
   ok: false,
@@ -281,12 +282,16 @@ var readUsage = async (credential) => {
   }
   let response = null;
   let lastError = "";
+  const deadline = Date.now() + USAGE_TIMEOUT_BUDGET_MS;
   for (const url of USAGE_URLS) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0)
+      break;
     try {
       const attempt = await fetch(url, {
         headers: { Authorization: `Bearer ${bearer}`, Accept: "application/json" },
         redirect: "error",
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+        signal: AbortSignal.timeout(Math.min(REQUEST_TIMEOUT_MS, remaining))
       });
       if (attempt.status === 401 || attempt.status === 403) {
         return failure("OpenKodo refused the key. Create a new one in Console → API keys and save it for the openkodo provider in Settings → Providers.");
