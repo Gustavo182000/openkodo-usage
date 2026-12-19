@@ -93,10 +93,7 @@ const percentOf = (percent: unknown, used: unknown, limit: unknown): number | nu
   return null;
 };
 
-const formatMoney = (micros: number): string => {
-  const dollars = micros / 1_000_000;
-  return `$${dollars.toFixed(dollars >= 100 ? 0 : 2)}`;
-};
+const formatMoney = (micros: number): string => `$${(micros / 1_000_000).toFixed(2)}`;
 
 const buildWindow = (
   percent: number | null,
