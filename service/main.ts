@@ -27,6 +27,7 @@ const FIVE_HOURS = 5 * 3_600;
 const ONE_WEEK = 7 * 24 * 3_600;
 const THIRTY_DAYS = 30 * 24 * 3_600;
 const REQUEST_TIMEOUT_MS = 12_000;
+const USAGE_TIMEOUT_BUDGET_MS = 18_000;
 
 type OpenKodoUsage = {
   plan?: unknown;
@@ -121,12 +122,15 @@ const readUsage = async (credential: QuotaProviderCredential | undefined): Promi
 
   let response: Response | null = null;
   let lastError = '';
+  const deadline = Date.now() + USAGE_TIMEOUT_BUDGET_MS;
   for (const url of USAGE_URLS) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
     try {
       const attempt = await fetch(url, {
         headers: { Authorization: `Bearer ${bearer}`, Accept: 'application/json' },
         redirect: 'error',
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        signal: AbortSignal.timeout(Math.min(REQUEST_TIMEOUT_MS, remaining)),
       });
       if (attempt.status === 401 || attempt.status === 403) {
         return failure('OpenKodo refused the key. Create a new one in Console → API keys and save it for the openkodo provider in Settings → Providers.');
