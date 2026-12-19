@@ -3,6 +3,7 @@ import http from 'node:http';
 
 import {
   QUOTA_PROVIDER_ERROR_MESSAGE_MAX,
+  QUOTA_PROVIDER_LABEL_MAX,
   QUOTA_PROVIDER_PATH,
   readQuotaProviderRequest,
   type QuotaProviderCredential,
@@ -33,6 +34,15 @@ const FIVE_HOURS = 5 * 3_600;
 const ONE_WEEK = 7 * 24 * 3_600;
 const THIRTY_DAYS = 30 * 24 * 3_600;
 const REQUEST_TIMEOUT_MS = 12_000;
+const USAGE_TIMEOUT_BUDGET_MS = 18_000;
+const MAX_REQUEST_BODY_BYTES = 64 * 1024;
+
+class RequestBodyTooLargeError extends Error {
+  constructor() {
+    super('request body too large');
+    this.name = 'RequestBodyTooLargeError';
+  }
+}
 
 type OpenKodoUsage = {
   plan?: unknown;
@@ -54,6 +64,14 @@ type OpenKodoUsage = {
 
 const bearerOf = (credential: QuotaProviderCredential): string =>
   credential.type === 'api' ? credential.key : credential.access;
+
+const discardBody = async (response: Response): Promise<void> => {
+  try {
+    await response.body?.cancel();
+  } catch {
+    // The socket is already gone; nothing left to release.
+  }
+};
 
 const failure = (error: string): QuotaProviderUsageData => ({
   ok: false,
@@ -100,10 +118,7 @@ const percentOf = (percent: unknown, used: unknown, limit: unknown): number | nu
   return null;
 };
 
-const formatMoney = (micros: number): string => {
-  const dollars = micros / 1_000_000;
-  return `$${dollars.toFixed(dollars >= 100 ? 0 : 2)}`;
-};
+const formatMoney = (micros: number): string => `$${(micros / 1_000_000).toFixed(2)}`;
 
 const buildWindow = (
   percent: number | null,
@@ -127,17 +142,22 @@ const readUsage = async (credential: QuotaProviderCredential | undefined): Promi
 
   let response: Response | null = null;
   let lastError = '';
+  const deadline = Date.now() + USAGE_TIMEOUT_BUDGET_MS;
   for (const url of USAGE_URLS) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
     try {
       const attempt = await fetch(url, {
         headers: { Authorization: `Bearer ${bearer}`, Accept: 'application/json' },
         redirect: 'error',
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        signal: AbortSignal.timeout(Math.min(REQUEST_TIMEOUT_MS, remaining)),
       });
       if (attempt.status === 401 || attempt.status === 403) {
+        await discardBody(attempt);
         return failure('OpenKodo refused the key. Create a new one in Console → API keys and save it for the openkodo provider in Settings → Providers.');
       }
       if (!attempt.ok) {
+        await discardBody(attempt);
         lastError = `OpenKodo answered ${attempt.status}.`;
         continue;
       }
@@ -203,7 +223,9 @@ const readUsage = async (credential: QuotaProviderCredential | undefined): Promi
     return failure('OpenKodo usage report had no usage windows to show.');
   }
 
-  const plan = typeof usage.plan === 'string' && usage.plan.trim() ? usage.plan.trim() : null;
+  const plan = typeof usage.plan === 'string' && usage.plan.trim()
+    ? usage.plan.trim().slice(0, QUOTA_PROVIDER_LABEL_MAX)
+    : null;
 
   return {
     ok: true,
@@ -213,21 +235,45 @@ const readUsage = async (credential: QuotaProviderCredential | undefined): Promi
   };
 };
 
-const send = (res: http.ServerResponse, status: number, body: QuotaProviderResult | { ok: true } | { error: string }): void => {
+const errorResult = (status: number, message: string): QuotaProviderResult => ({
+  ok: false,
+  error: { message, status },
+});
+
+const send = (res: http.ServerResponse, status: number, body: QuotaProviderResult | { ok: true }): void => {
   res.writeHead(status, { 'Content-Type': 'application/json' });
   res.end(JSON.stringify(body));
 };
 
 const readBody = (req: http.IncomingMessage): Promise<string> => new Promise((resolve, reject) => {
-  let body = '';
-  req.on('data', (chunk) => { body += chunk; });
-  req.on('end', () => resolve(body));
-  req.on('error', reject);
+  const chunks: Buffer[] = [];
+  let size = 0;
+  let settled = false;
+
+  const settle = (callback: () => void): void => {
+    if (settled) return;
+    settled = true;
+    callback();
+  };
+
+  req.on('data', (chunk: Buffer) => {
+    if (settled) return;
+    size += chunk.length;
+    if (size > MAX_REQUEST_BODY_BYTES) {
+      settle(() => reject(new RequestBodyTooLargeError()));
+      req.resume();
+      return;
+    }
+    chunks.push(chunk);
+  });
+  req.on('end', () => settle(() => resolve(Buffer.concat(chunks).toString('utf8'))));
+  req.on('error', (error) => settle(() => reject(error)));
+  req.on('aborted', () => settle(() => reject(new Error('request aborted'))));
 });
 
 const server = http.createServer((req, res) => {
   if (!isAuthorized(req.headers.authorization)) {
-    send(res, 401, { error: 'unauthorized' });
+    send(res, 401, errorResult(401, 'unauthorized'));
     return;
   }
   const url = new URL(req.url ?? '/', 'http://127.0.0.1');
@@ -236,18 +282,24 @@ const server = http.createServer((req, res) => {
     return;
   }
   if (url.pathname !== QUOTA_PROVIDER_PATH || req.method !== 'POST') {
-    send(res, 404, { error: 'not-found' });
+    send(res, 404, errorResult(404, 'not-found'));
     return;
   }
   readBody(req).then(async (body) => {
     const request = readQuotaProviderRequest(body);
     if (!request || request.method !== 'usage.read') {
-      send(res, 400, { error: 'not a usage call this service understands' });
+      send(res, 400, errorResult(400, 'not a usage call this service understands'));
       return;
     }
     const data = await readUsage(request.input.credentials[PROVIDER]);
     send(res, 200, { ok: true, data });
-  }).catch(() => send(res, 500, { error: 'could not read the request' }));
+  }).catch((error) => {
+    if (error instanceof RequestBodyTooLargeError) {
+      send(res, 413, errorResult(413, 'request body too large'));
+      return;
+    }
+    send(res, 500, errorResult(500, 'could not read the request'));
+  });
 });
 
 server.listen(port, '127.0.0.1');
