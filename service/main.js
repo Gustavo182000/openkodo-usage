@@ -1,4 +1,5 @@
 // service/main.ts
+import { createHash, timingSafeEqual } from "node:crypto";
 import http from "node:http";
 // node_modules/@openchamber/sdk/dist/scrollbar-style.js
 var GUEST_SCROLLING_ATTRIBUTE = "data-oc-scrolling";
@@ -203,6 +204,11 @@ if (!port || !serviceToken) {
   console.error("OPENCHAMBER_SERVICE_PORT and OPENCHAMBER_SERVICE_TOKEN are required");
   process.exit(1);
 }
+var expectedAuthorization = createHash("sha256").update(`Bearer ${serviceToken}`).digest();
+var isAuthorized = (header) => {
+  const presented = createHash("sha256").update(header ?? "").digest();
+  return timingSafeEqual(presented, expectedAuthorization);
+};
 var PROVIDER = "openkodo";
 var USAGE_URLS = [
   "https://api.openkodo.ai/api/plugin/usage",
@@ -353,7 +359,7 @@ var readBody = (req) => new Promise((resolve, reject) => {
   req.on("error", reject);
 });
 var server = http.createServer((req, res) => {
-  if (req.headers.authorization !== `Bearer ${serviceToken}`) {
+  if (!isAuthorized(req.headers.authorization)) {
     send(res, 401, { error: "unauthorized" });
     return;
   }

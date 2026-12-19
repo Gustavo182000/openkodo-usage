@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
 import http from 'node:http';
 
 import {
@@ -16,6 +17,12 @@ if (!port || !serviceToken) {
   console.error('OPENCHAMBER_SERVICE_PORT and OPENCHAMBER_SERVICE_TOKEN are required');
   process.exit(1);
 }
+
+const expectedAuthorization = createHash('sha256').update(`Bearer ${serviceToken}`).digest();
+const isAuthorized = (header: string | undefined): boolean => {
+  const presented = createHash('sha256').update(header ?? '').digest();
+  return timingSafeEqual(presented, expectedAuthorization);
+};
 
 const PROVIDER = 'openkodo';
 const USAGE_URLS = [
@@ -219,7 +226,7 @@ const readBody = (req: http.IncomingMessage): Promise<string> => new Promise((re
 });
 
 const server = http.createServer((req, res) => {
-  if (req.headers.authorization !== `Bearer ${serviceToken}`) {
+  if (!isAuthorized(req.headers.authorization)) {
     send(res, 401, { error: 'unauthorized' });
     return;
   }
