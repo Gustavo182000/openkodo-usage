@@ -1,0 +1,31 @@
+{
+  "name": "opencoko-usage",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "openchamber": {
+    "apiVersion": 1,
+    "engines": { "openchamber": ">=2.10.2" },
+    "id": "openkodo-usage",
+    "name": "OpenKodo Usage",
+    "icon": "icon.svg",
+    "contributes": {
+      "panel": {
+        "id": "openkodo-usage",
+        "name": "OpenKodo",
+        "icon": "icon.svg"
+      },
+      "service": {
+        "entry": "service/main.js",
+        "runtime": "host",
+        "provides": ["quota"]
+      },
+      "quota": {
+        "providers": ["openkodo"]
+      }
+    }
+  },
+  "dependencies": {
+    "@openchamber/sdk": "2.10.2"
+  }
+}
