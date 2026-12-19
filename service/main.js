@@ -376,4 +376,9 @@ var server = http.createServer((req, res) => {
     send(res, 200, { ok: true, data });
   }).catch(() => send(res, 500, { error: "could not read the request" }));
 });
+server.on("error", (error) => {
+  const detail = error instanceof Error ? error.message : String(error);
+  console.error(`OpenKodo Usage service could not listen on 127.0.0.1:${port}: ${detail}`);
+  process.exit(1);
+});
 server.listen(port, "127.0.0.1");
