@@ -2,6 +2,7 @@ import http from 'node:http';
 
 import {
   QUOTA_PROVIDER_ERROR_MESSAGE_MAX,
+  QUOTA_PROVIDER_LABEL_MAX,
   QUOTA_PROVIDER_PATH,
   readQuotaProviderRequest,
   type QuotaProviderCredential,
@@ -196,7 +197,9 @@ const readUsage = async (credential: QuotaProviderCredential | undefined): Promi
     return failure('OpenKodo usage report had no usage windows to show.');
   }
 
-  const plan = typeof usage.plan === 'string' && usage.plan.trim() ? usage.plan.trim() : null;
+  const plan = typeof usage.plan === 'string' && usage.plan.trim()
+    ? usage.plan.trim().slice(0, QUOTA_PROVIDER_LABEL_MAX)
+    : null;
 
   return {
     ok: true,
