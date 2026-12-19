@@ -164,6 +164,7 @@ var QUOTA_PROVIDER_WIRE_VERSION = 1;
 var QUOTA_PROVIDER_METHODS = ["usage.read"];
 var QUOTA_PROVIDER_ERROR_MESSAGE_MAX = 2000;
 var QUOTA_PROVIDER_IDLE_MS = 10 * 60000;
+var QUOTA_PROVIDER_LABEL_MAX = 128;
 var isQuotaProviderMethod = (value) => QUOTA_PROVIDER_METHODS.some((method) => method === value);
 var readQuotaProviderRequest = (body) => {
   let wire;
@@ -332,7 +333,7 @@ var readUsage = async (credential) => {
   if (Object.keys(windows).length === 0) {
     return failure("OpenKodo usage report had no usage windows to show.");
   }
-  const plan = typeof usage.plan === "string" && usage.plan.trim() ? usage.plan.trim() : null;
+  const plan = typeof usage.plan === "string" && usage.plan.trim() ? usage.plan.trim().slice(0, QUOTA_PROVIDER_LABEL_MAX) : null;
   return {
     ok: true,
     configured: true,
