@@ -27,7 +27,7 @@ OpenChamber calculates the remaining percentage, the reset countdown and the for
 Click this link (or paste it into your browser while OpenChamber is running):
 
 ```text
-openchamber://extensions/install?url=https%3A%2F%2Fgithub.com%2FGustavo182000%2Fopencoko-usage
+openchamber://extensions/install?url=https%3A%2F%2Fgithub.com%2FGustavo182000%2Fopenkodo-usage
 ```
 
 OpenChamber asks for confirmation before fetching the repository. After the extension is added, a setup step asks you to approve:
@@ -40,13 +40,13 @@ Approve both, and the card appears on the Usage page.
 ### Install from Settings
 
 1. Open **Settings → Extensions**.
-2. Choose to add an extension from a git URL and enter `https://github.com/Gustavo182000/opencoko-usage`.
+2. Choose to add an extension from a git URL and enter `https://github.com/Gustavo182000/openkodo-usage`.
 3. Approve the service and the `openkodo` credential when prompted.
 
 ### Install from a local clone
 
 ```bash
-git clone https://github.com/Gustavo182000/opencoko-usage
+git clone https://github.com/Gustavo182000/openkodo-usage
 ```
 
 Then in OpenChamber open **Settings → Extensions**, add the cloned folder, and approve the service and the `openkodo` credential.
