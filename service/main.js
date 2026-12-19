@@ -212,6 +212,14 @@ var FIVE_HOURS = 5 * 3600;
 var ONE_WEEK = 7 * 24 * 3600;
 var THIRTY_DAYS = 30 * 24 * 3600;
 var REQUEST_TIMEOUT_MS = 12000;
+var MAX_REQUEST_BODY_BYTES = 64 * 1024;
+
+class RequestBodyTooLargeError extends Error {
+  constructor() {
+    super("request body too large");
+    this.name = "RequestBodyTooLargeError";
+  }
+}
 var bearerOf = (credential) => credential.type === "api" ? credential.key : credential.access;
 var failure = (error) => ({
   ok: false,
@@ -345,12 +353,29 @@ var send = (res, status, body) => {
   res.end(JSON.stringify(body));
 };
 var readBody = (req) => new Promise((resolve, reject) => {
-  let body = "";
+  const chunks = [];
+  let size = 0;
+  let settled = false;
+  const settle = (callback) => {
+    if (settled)
+      return;
+    settled = true;
+    callback();
+  };
   req.on("data", (chunk) => {
-    body += chunk;
+    if (settled)
+      return;
+    size += chunk.length;
+    if (size > MAX_REQUEST_BODY_BYTES) {
+      settle(() => reject(new RequestBodyTooLargeError));
+      req.resume();
+      return;
+    }
+    chunks.push(chunk);
   });
-  req.on("end", () => resolve(body));
-  req.on("error", reject);
+  req.on("end", () => settle(() => resolve(Buffer.concat(chunks).toString("utf8"))));
+  req.on("error", (error) => settle(() => reject(error)));
+  req.on("aborted", () => settle(() => reject(new Error("request aborted"))));
 });
 var server = http.createServer((req, res) => {
   if (req.headers.authorization !== `Bearer ${serviceToken}`) {
@@ -374,6 +399,12 @@ var server = http.createServer((req, res) => {
     }
     const data = await readUsage(request.input.credentials[PROVIDER]);
     send(res, 200, { ok: true, data });
-  }).catch(() => send(res, 500, { error: "could not read the request" }));
+  }).catch((error) => {
+    if (error instanceof RequestBodyTooLargeError) {
+      send(res, 413, { error: "request body too large" });
+      return;
+    }
+    send(res, 500, { error: "could not read the request" });
+  });
 });
 server.listen(port, "127.0.0.1");
