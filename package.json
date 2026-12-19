@@ -3,9 +3,16 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
+  "scripts": {
+    "build": "bunx openchamber-guest-bundle --node service/main.ts service/main.js",
+    "check": "bunx openchamber-guest-check",
+    "typecheck": "tsc --noEmit"
+  },
   "openchamber": {
     "apiVersion": 1,
-    "engines": { "openchamber": ">=2.10.2" },
+    "engines": {
+      "openchamber": ">=2.10.2"
+    },
     "id": "openkodo-usage",
     "name": "OpenKodo Usage",
     "icon": "icon.svg",
@@ -27,5 +34,9 @@
   },
   "dependencies": {
     "@openchamber/sdk": "2.10.2"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.5.0",
+    "typescript": "^7.1.2"
   }
 }
