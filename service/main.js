@@ -164,6 +164,7 @@ var QUOTA_PROVIDER_WIRE_VERSION = 1;
 var QUOTA_PROVIDER_METHODS = ["usage.read"];
 var QUOTA_PROVIDER_ERROR_MESSAGE_MAX = 2000;
 var QUOTA_PROVIDER_IDLE_MS = 10 * 60000;
+var QUOTA_PROVIDER_LABEL_MAX = 128;
 var isQuotaProviderMethod = (value) => QUOTA_PROVIDER_METHODS.some((method) => method === value);
 var readQuotaProviderRequest = (body) => {
   let wire;
@@ -212,7 +213,21 @@ var FIVE_HOURS = 5 * 3600;
 var ONE_WEEK = 7 * 24 * 3600;
 var THIRTY_DAYS = 30 * 24 * 3600;
 var REQUEST_TIMEOUT_MS = 12000;
+var USAGE_TIMEOUT_BUDGET_MS = 18000;
+var MAX_REQUEST_BODY_BYTES = 64 * 1024;
+
+class RequestBodyTooLargeError extends Error {
+  constructor() {
+    super("request body too large");
+    this.name = "RequestBodyTooLargeError";
+  }
+}
 var bearerOf = (credential) => credential.type === "api" ? credential.key : credential.access;
+var discardBody = async (response) => {
+  try {
+    await response.body?.cancel();
+  } catch {}
+};
 var failure = (error) => ({
   ok: false,
   configured: true,
@@ -281,17 +296,23 @@ var readUsage = async (credential) => {
   }
   let response = null;
   let lastError = "";
+  const deadline = Date.now() + USAGE_TIMEOUT_BUDGET_MS;
   for (const url of USAGE_URLS) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0)
+      break;
     try {
       const attempt = await fetch(url, {
         headers: { Authorization: `Bearer ${bearer}`, Accept: "application/json" },
         redirect: "error",
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+        signal: AbortSignal.timeout(Math.min(REQUEST_TIMEOUT_MS, remaining))
       });
       if (attempt.status === 401 || attempt.status === 403) {
+        await discardBody(attempt);
         return failure("OpenKodo refused the key. Create a new one in Console → API keys and save it for the openkodo provider in Settings → Providers.");
       }
       if (!attempt.ok) {
+        await discardBody(attempt);
         lastError = `OpenKodo answered ${attempt.status}.`;
         continue;
       }
@@ -332,7 +353,7 @@ var readUsage = async (credential) => {
   if (Object.keys(windows).length === 0) {
     return failure("OpenKodo usage report had no usage windows to show.");
   }
-  const plan = typeof usage.plan === "string" && usage.plan.trim() ? usage.plan.trim() : null;
+  const plan = typeof usage.plan === "string" && usage.plan.trim() ? usage.plan.trim().slice(0, QUOTA_PROVIDER_LABEL_MAX) : null;
   return {
     ok: true,
     configured: true,
@@ -349,12 +370,29 @@ var send = (res, status, body) => {
   res.end(JSON.stringify(body));
 };
 var readBody = (req) => new Promise((resolve, reject) => {
-  let body = "";
+  const chunks = [];
+  let size = 0;
+  let settled = false;
+  const settle = (callback) => {
+    if (settled)
+      return;
+    settled = true;
+    callback();
+  };
   req.on("data", (chunk) => {
-    body += chunk;
+    if (settled)
+      return;
+    size += chunk.length;
+    if (size > MAX_REQUEST_BODY_BYTES) {
+      settle(() => reject(new RequestBodyTooLargeError));
+      req.resume();
+      return;
+    }
+    chunks.push(chunk);
   });
-  req.on("end", () => resolve(body));
-  req.on("error", reject);
+  req.on("end", () => settle(() => resolve(Buffer.concat(chunks).toString("utf8"))));
+  req.on("error", (error) => settle(() => reject(error)));
+  req.on("aborted", () => settle(() => reject(new Error("request aborted"))));
 });
 var server = http.createServer((req, res) => {
   if (req.headers.authorization !== `Bearer ${serviceToken}`) {
@@ -378,6 +416,12 @@ var server = http.createServer((req, res) => {
     }
     const data = await readUsage(request.input.credentials[PROVIDER]);
     send(res, 200, { ok: true, data });
-  }).catch(() => send(res, 500, errorResult(500, "could not read the request")));
+  }).catch((error) => {
+    if (error instanceof RequestBodyTooLargeError) {
+      send(res, 413, errorResult(413, "request body too large"));
+      return;
+    }
+    send(res, 500, errorResult(500, "could not read the request"));
+  });
 });
 server.listen(port, "127.0.0.1");
