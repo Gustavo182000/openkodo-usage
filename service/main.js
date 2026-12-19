@@ -274,10 +274,7 @@ var percentOf = (percent, used, limit) => {
   }
   return null;
 };
-var formatMoney = (micros) => {
-  const dollars = micros / 1e6;
-  return `$${dollars.toFixed(dollars >= 100 ? 0 : 2)}`;
-};
+var formatMoney = (micros) => `$${(micros / 1e6).toFixed(2)}`;
 var buildWindow = (percent, windowSeconds, resetAt) => {
   if (percent === null)
     return null;
